@@ -620,6 +620,9 @@ def _create_purchase_invoice(doc):
             "AI Workflow Purchase Invoice Settings", "default_item_group"
         )
 
+        if is_credit_note:
+            items_purchased = credit_note.fold_opposite_lines(items_purchased, line_sign)
+
         # Check and add items to the Purchase Invoice
         for item in items_purchased:
 

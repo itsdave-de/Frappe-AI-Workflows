@@ -22,3 +22,4 @@ Document is not a credit note,Beleg ist keine Gutschrift
 Confirms that the linked document is an invoice although it looks like a credit note.,"Bestätigt, dass der verknüpfte Beleg eine Rechnung ist, obwohl er nach einer Gutschrift aussieht."
 Interface {0} only supports structured output prompts.,Die Schnittstelle {0} unterstützt nur Prompts mit strukturierter Ausgabe.
 Interface {0} needs the app itsdave_workflows.,Die Schnittstelle {0} braucht die App itsdave_workflows.
+incl.,inkl.

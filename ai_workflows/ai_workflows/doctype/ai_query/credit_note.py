@@ -127,6 +127,24 @@ def return_line(quantity, unit_price, total, sign):
     return qty, rate, abs(unit_price), discount_amount, discount_percentage
 
 
+def fold_opposite_lines(items, sign):
+    def amount(item):
+        return (_float(item.get("Total")) or 0.0) * sign
+
+    main = [i for i in items if amount(i) < 0]
+    other = [i for i in items if amount(i) >= 0 and amount(i) != 0]
+    if not main or not other:
+        return items
+    target = dict(min(main, key=amount))
+    quantity = abs(_float(target.get("Quantity")) or 1.0) or 1.0
+    total = (_float(target.get("Total")) or 0.0) + sum(_float(i.get("Total")) or 0.0 for i in other)
+    notes = "; ".join(f"{i.get('ItemName') or i.get('Description')}: {_float(i.get('Total')):.2f}" for i in other)
+    target["Total"] = total
+    target["UnitPrice"] = total / quantity * (1 if (_float(target.get("Quantity")) or 1.0) > 0 else -1)
+    target["Description"] = f"{target.get('Description') or target.get('ItemName')} ({_('incl.')} {notes})"
+    return [target if i is min(main, key=amount) else i for i in items if i not in other]
+
+
 def return_sign(data):
     return -1 if sum(item_totals(data)) > 0 else 1
 

@@ -46,3 +46,19 @@ class TestCreditNote(UnitTestCase):
         props = schema["properties"]["InvoiceDetails"]["properties"]
         self.assertIn("DocumentType", props)
         self.assertIn("InvoiceNumber", props)
+
+    def test_fold_opposite_lines(self):
+        items = [
+            {"ItemName": "Notebook", "Quantity": 1, "UnitPrice": 1524.03, "Total": 1524.03},
+            {"ItemName": "Restocking", "Quantity": 1, "UnitPrice": -25, "Total": -25},
+            {"ItemName": "Versicherung", "Quantity": 1, "UnitPrice": -11.58, "Total": -11.58},
+        ]
+        data = {"ItemsPurchased": {"ItemList": items}}
+        folded = credit_note.fold_opposite_lines(items, credit_note.return_sign(data))
+        self.assertEqual(len(folded), 1)
+        self.assertAlmostEqual(folded[0]["Total"], 1487.45)
+        qty, rate, *_ = credit_note.return_line(folded[0]["Quantity"], folded[0]["UnitPrice"], folded[0]["Total"], -1)
+        self.assertEqual(qty, -1)
+        self.assertAlmostEqual(rate, 1487.45)
+        same = [{"Total": 10}, {"Total": 5}]
+        self.assertEqual(credit_note.fold_opposite_lines(same, -1), same)
