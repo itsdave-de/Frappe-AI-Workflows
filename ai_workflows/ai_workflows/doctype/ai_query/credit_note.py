@@ -37,13 +37,32 @@ PROMPT_RULES = """
 """
 
 SCHEMA_FIELDS = {
-    "DocumentType": {"type": "string", "enum": ["Invoice", "CreditNote"]},
+    "DocumentType": {"type": "string", "description": "Invoice or CreditNote"},
     "ReferenceInvoiceNumber": {"type": "string"},
 }
 
 
+def strip_constraints(node):
+    if isinstance(node, dict):
+        return {k: strip_constraints(v) for k, v in node.items() if k not in ("maxLength", "minLength", "pattern")}
+    if isinstance(node, list):
+        return [strip_constraints(v) for v in node]
+    return node
+
+
+def require_all(node):
+    if isinstance(node, dict):
+        node = {k: require_all(v) for k, v in node.items()}
+        if node.get("type") == "object" and isinstance(node.get("properties"), dict):
+            node["required"] = list(node["properties"])
+        return node
+    if isinstance(node, list):
+        return [require_all(v) for v in node]
+    return node
+
+
 def extend_schema(schema):
-    schema = copy.deepcopy(schema or {})
+    schema = strip_constraints(copy.deepcopy(schema or {}))
     details = schema.setdefault("properties", {}).setdefault("InvoiceDetails", {"type": "object", "properties": {}})
     details.setdefault("properties", {}).update(SCHEMA_FIELDS)
     return schema

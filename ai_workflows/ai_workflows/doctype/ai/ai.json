@@ -38,7 +38,7 @@
    "fieldname": "interface",
    "fieldtype": "Select",
    "label": "Interface",
-   "options": "openAI"
+   "options": "openAI\nitsdave_workflows"
   },
   {
    "fieldname": "model",

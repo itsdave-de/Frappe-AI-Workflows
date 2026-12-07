@@ -25,6 +25,9 @@ class AIQuery(Document):
     pass
 
 
+WORKFLOW_INTERFACE = "itsdave_workflows"
+STRICT_RULES = "\n- Every field is required in the output. Use an empty string for unknown text fields and 0 for unknown numbers."
+
 # Fallbacks, falls im AI-Datensatz kein Modell hinterlegt ist.
 DEFAULT_MODEL_STRUCTURED = "gpt-4o-2024-08-06"
 DEFAULT_MODEL_CHAT = "chatgpt-4o-latest"
@@ -54,6 +57,35 @@ def get_ai_client(ai_name):
     return OpenAI(**kwargs), doc_ai
 
 
+def run_workflow_llm(doc_ai, instructions, fulltext, schema):
+    if "itsdave_workflows" not in frappe.get_installed_apps():
+        frappe.throw(_("Interface {0} needs the app itsdave_workflows.").format(WORKFLOW_INTERFACE))
+    from itsdave_workflows.itsdave_workflows.llm import client as llm
+    from itsdave_workflows.itsdave_workflows.monatsabschluss import _llm_cfg
+
+    model = doc_ai.model_structured or doc_ai.model
+    provider, model, api_key, base_url = _llm_cfg({"model": model} if model else None)
+    return llm.run_structured(
+        provider,
+        model,
+        "You extract purchase invoice data from OCR text into JSON. Follow the user's rules exactly.",
+        f"{instructions}{STRICT_RULES}\n\n<document>\n{fulltext or ''}\n</document>",
+        credit_note.require_all(schema),
+        api_key=api_key,
+        base_url=base_url,
+        max_tokens=16000,
+        timeout=300,
+    )
+
+
+def drop_empty(value):
+    if isinstance(value, dict):
+        return {k: drop_empty(v) for k, v in value.items() if v not in (None, "")}
+    if isinstance(value, list):
+        return [drop_empty(v) for v in value if v not in (None, "")]
+    return value
+
+
 def get_country(code_country):
     # Get country by code
     country = frappe.db.get_value("Country", {"code": code_country.lower()})
@@ -71,6 +103,8 @@ def call_ai(ai, prompt, doc, background=True):
         doc_ai = frappe.get_doc("AI", ai)
     except frappe.DoesNotExistError:
         return "AI not found!"
+    if doc_ai.interface == WORKFLOW_INTERFACE:
+        return use_openai(doc, prompt, doc_ai.name, False)
     if doc_ai.interface == "openAI":
         if background:
             jobId = frappe.enqueue(
@@ -92,8 +126,9 @@ def call_ai(ai, prompt, doc, background=True):
 def use_openai(doc, prompt, ai_name, background=True):
     print("Initiate get ai data ...")
 
-    client, doc_ai = get_ai_client(ai_name)
-    doc = json.loads(doc)
+    doc_ai = frappe.get_doc("AI", ai_name)
+    client = None if doc_ai.interface == WORKFLOW_INTERFACE else get_ai_client(ai_name)[0]
+    doc = json.loads(doc) if isinstance(doc, str) else doc
 
     # get prompt
     prompt = frappe.get_doc("AI Prompt", prompt)
@@ -109,6 +144,11 @@ def use_openai(doc, prompt, ai_name, background=True):
             instructions = f"{instructions}{credit_note.PROMPT_RULES}"
             json_schema = credit_note.extend_schema(json_schema)
         effective_prompt = f"{instructions}\n\n{doc.get('document_fulltext')}"
+    if prompt.ai_output_mode == "Structured Output (JSON)" and client is None:
+        resp = json.dumps(drop_empty(run_workflow_llm(doc_ai, instructions, doc.get("document_fulltext"), json_schema)))
+    elif client is None:
+        frappe.throw(_("Interface {0} only supports structured output prompts.").format(WORKFLOW_INTERFACE))
+    elif prompt.ai_output_mode == "Structured Output (JSON)":
         chat_response = client.chat.completions.create(
             model=(doc_ai.model_structured or doc_ai.model or DEFAULT_MODEL_STRUCTURED),
             messages=[
