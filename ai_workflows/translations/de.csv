@@ -9,3 +9,14 @@ Paperless Document already booked,Paperless-Dokument bereits verbucht
 Paperless Document already in use,Paperless-Dokument bereits verwendet
 Supplier {0} matches this invoice but is disabled. Enable it or select the correct supplier manually.,"Der Lieferant {0} passt zu dieser Rechnung, ist aber deaktiviert. Lieferant aktivieren oder den richtigen Lieferanten von Hand auswählen."
 Supplier disabled,Lieferant deaktiviert
+Document header: {0},Belegkopf: {0}
+Negative total: {0},Negative Endsumme: {0}
+AI: document type credit note,KI: Belegart Gutschrift
+AI: negative total amount,KI: Endbetrag negativ
+AI: negative sum of items,KI: Positionen in Summe negativ
+Credit note for invoice {0},Gutschrift zu Rechnung {0}
+Booked as credit note (return) because: {0},"Als Gutschrift (Rücklieferung) angelegt, weil: {0}"
+"The linked document {0} looks like a credit note, but this Purchase Invoice is not a return:<br>{1}<br><br>Book it as a debit note (Is Return) with negative quantities. If the document really is an invoice, tick ""Document is not a credit note"" and submit again.","Der verknüpfte Beleg {0} sieht nach einer Gutschrift aus, diese Eingangsrechnung ist aber keine Rücklieferung:<br>{1}<br><br>Bitte als Rücklieferung (Ist Rücklieferung) mit negativen Mengen buchen. Ist der Beleg wirklich eine Rechnung, ""Beleg ist keine Gutschrift"" anhaken und erneut buchen."
+Credit note booked as invoice?,Gutschrift als Rechnung gebucht?
+Document is not a credit note,Beleg ist keine Gutschrift
+Confirms that the linked document is an invoice although it looks like a credit note.,"Bestätigt, dass der verknüpfte Beleg eine Rechnung ist, obwohl er nach einer Gutschrift aussieht."

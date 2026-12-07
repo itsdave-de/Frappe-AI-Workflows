@@ -9,6 +9,7 @@ app_license = "gpl-3.0"
 doc_events = {
     "Purchase Invoice": {
         "validate": "ai_workflows.ai_workflows.doctype.ai_query.ai_query.validate_unique_paperless_document",
+        "before_submit": "ai_workflows.ai_workflows.doctype.ai_query.credit_note.block_credit_note_as_invoice",
         "on_submit": "ai_workflows.ai_workflows.doctype.ai_query.ai_query.update_paperless_document_status",
         "on_cancel": "ai_workflows.ai_workflows.doctype.ai_query.ai_query.update_paperless_document_status",
     },

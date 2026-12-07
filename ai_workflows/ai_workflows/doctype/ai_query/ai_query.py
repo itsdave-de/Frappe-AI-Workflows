@@ -15,6 +15,8 @@ from frappe.utils.synchronization import filelock
 from openai import OpenAI
 from erpnext.controllers.accounts_controller import get_taxes_and_charges
 
+from ai_workflows.ai_workflows.doctype.ai_query import credit_note
+
 if 'frappe_goes_paperless' in frappe.get_installed_apps():
     from frappe_goes_paperless.frappe_goes_paperless.tools import get_paperless_settings
 
@@ -97,12 +99,16 @@ def use_openai(doc, prompt, ai_name, background=True):
     prompt = frappe.get_doc("AI Prompt", prompt)
     # check AI mode
     if prompt.ai_output_mode == "Structured Output (JSON)":
-        effective_prompt = f"{prompt.long_text_fnbe}\n\n{doc.get('document_fulltext')}"
+        instructions = prompt.long_text_fnbe
         json_schema = (
             json.loads(prompt.json_scema)
             if type(prompt.json_scema) == str
             else prompt.json_scema
         )
+        if prompt.for_doctype == "Purchase Invoice":
+            instructions = f"{instructions}{credit_note.PROMPT_RULES}"
+            json_schema = credit_note.extend_schema(json_schema)
+        effective_prompt = f"{instructions}\n\n{doc.get('document_fulltext')}"
         chat_response = client.chat.completions.create(
             model=(doc_ai.model_structured or doc_ai.model or DEFAULT_MODEL_STRUCTURED),
             messages=[
@@ -547,7 +553,12 @@ def _create_purchase_invoice(doc):
         if due_date_parsed < invoice_date_parsed:
             due_date = invoice_date
 
-        # Create a new Purchase Invoice
+        is_credit_note, credit_note_reasons = credit_note.classify(
+            credit_note.paperless_fulltext(doc.get("paperless_doc")), json_data
+        )
+        line_sign = credit_note.return_sign(json_data)
+        reference_number = (invoice_details.get("ReferenceInvoiceNumber") or "").strip()
+        reference_invoice = credit_note.find_reference_invoice(supplier_doc.name, reference_number)
 
         purchase_invoice = frappe.get_doc(
             {
@@ -556,9 +567,14 @@ def _create_purchase_invoice(doc):
                 "due_date": due_date,
                 "bill_no": invoice_details["InvoiceNumber"],
                 "bill_date": invoice_details["InvoiceDate"],
+                "is_return": 1 if is_credit_note else 0,
                 "items": [],
             }
         )
+        if is_credit_note and reference_number:
+            purchase_invoice.remarks = _("Credit note for invoice {0}").format(reference_number) + (
+                f" ({reference_invoice})" if reference_invoice else ""
+            )
         # Get destination Item Group for new Items
         item_group = frappe.db.get_single_value(
             "AI Workflow Purchase Invoice Settings", "default_item_group"
@@ -581,6 +597,20 @@ def _create_purchase_invoice(doc):
                 item_group=item_group,
             )
             item_doc = frappe.get_doc("Item", item_doc_name)
+
+            if is_credit_note:
+                quantity, calculated_rate, unit_price, discount_amount, discount_percentage = credit_note.return_line(
+                    float(item["Quantity"]), float(item["UnitPrice"]), float(item["Total"]), line_sign
+                )
+                po_item = create_purchase_invoice_doc_item(item_doc.name, quantity, item_doc.stock_uom, unit_price)
+                po_item.discount_amount = discount_amount
+                po_item.discount_percentage = discount_percentage
+                po_item.rate = calculated_rate
+                po_item.amount = calculated_rate * quantity
+                po_item.base_rate = calculated_rate
+                po_item.base_amount = po_item.amount
+                purchase_invoice.append("items", po_item)
+                continue
 
             # Check if quantity and unit price are zero
             if float(item["Quantity"]) == 0 or float(item["UnitPrice"]) == 0:
@@ -642,56 +672,57 @@ def _create_purchase_invoice(doc):
             purchase_invoice.posting_date = invoice_details["InvoiceDate"]
             purchase_invoice.save()
 
-        # --- Begin code to handle PaymentMethod and Payment Schedule ---
+        if not is_credit_note:
+            # --- Begin code to handle PaymentMethod and Payment Schedule ---
 
-        # Extract PaymentMethod from payment_information
-        payment_method_string = payment_information.get("PaymentMethod")
+            # Extract PaymentMethod from payment_information
+            payment_method_string = payment_information.get("PaymentMethod")
 
-        # Translate PaymentMethod using AI Workflow Payment Terms Assignment
-        payment_term = None
-        ai_settings = frappe.get_single("AI Workflow Purchase Invoice Settings")
-        if ai_settings.payment_terms_assignments:
-            for assignment in ai_settings.payment_terms_assignments:
-                if (
-                    assignment.ai_response_paymentmethod_string.lower().strip()
-                    == payment_method_string.lower().strip()
-                ):
-                    payment_term = assignment.payment_term
-                    break
+            # Translate PaymentMethod using AI Workflow Payment Terms Assignment
+            payment_term = None
+            ai_settings = frappe.get_single("AI Workflow Purchase Invoice Settings")
+            if ai_settings.payment_terms_assignments:
+                for assignment in ai_settings.payment_terms_assignments:
+                    if (
+                        assignment.ai_response_paymentmethod_string.lower().strip()
+                        == payment_method_string.lower().strip()
+                    ):
+                        payment_term = assignment.payment_term
+                        break
 
-        if not payment_term:
-            frappe.throw(
-                f"No payment term found for payment method '{payment_method_string}'"
-            )
+            if not payment_term:
+                frappe.throw(
+                    f"No payment term found for payment method '{payment_method_string}'"
+                )
 
-        # Validate that payment_term exists
-        if not frappe.db.exists("Payment Term", payment_term):
-            frappe.throw(f"Payment Term '{payment_term}' does not exist in the system.")
+            # Validate that payment_term exists
+            if not frappe.db.exists("Payment Term", payment_term):
+                frappe.throw(f"Payment Term '{payment_term}' does not exist in the system.")
 
-        # Set allocate_payment_based_on_payment_terms to 1
-        purchase_invoice.allocate_payment_based_on_payment_terms = 1
+            # Set allocate_payment_based_on_payment_terms to 1
+            purchase_invoice.allocate_payment_based_on_payment_terms = 1
 
-        # Clear existing payment schedule entries
-        purchase_invoice.set("payment_schedule", [])
+            # Clear existing payment schedule entries
+            purchase_invoice.set("payment_schedule", [])
 
-        # Calculate payment_amount
-        payment_amount = purchase_invoice.grand_total  # Assuming full amount
+            # Calculate payment_amount
+            payment_amount = purchase_invoice.grand_total  # Assuming full amount
 
-        # Get due_date
-        due_date =  purchase_invoice.due_date or payment_information.get("PaymentDueDate")
+            # Get due_date
+            due_date =  purchase_invoice.due_date or payment_information.get("PaymentDueDate")
 
-        # Create payment schedule entry
-        payment_schedule_entry = {
-            "doctype": "Payment Schedule",
-            "payment_term": payment_term,
-            "due_date": due_date,
-            "invoice_portion": 100,
-            "payment_amount": payment_amount,
-        }
-        purchase_invoice.append("payment_schedule", payment_schedule_entry)
+            # Create payment schedule entry
+            payment_schedule_entry = {
+                "doctype": "Payment Schedule",
+                "payment_term": payment_term,
+                "due_date": due_date,
+                "invoice_portion": 100,
+                "payment_amount": payment_amount,
+            }
+            purchase_invoice.append("payment_schedule", payment_schedule_entry)
 
-        # Save the purchase_invoice with the new payment schedule
-        purchase_invoice.save()
+            # Save the purchase_invoice with the new payment schedule
+            purchase_invoice.save()
 
         # --- End code to handle PaymentMethod and Payment Schedule ---
 
@@ -710,6 +741,14 @@ def _create_purchase_invoice(doc):
 
         purchase_invoice.save()
 
+        if is_credit_note:
+            purchase_invoice.add_comment(
+                "Comment",
+                _("Booked as credit note (return) because: {0}").format(
+                    "; ".join(frappe.utils.escape_html(r) for r in credit_note_reasons)
+                ),
+            )
+
         # If paperless app is installed:
         if "frappe_goes_paperless" in frappe.get_installed_apps():
             # Attach link to paperless preview
@@ -719,7 +758,7 @@ def _create_purchase_invoice(doc):
                 "paperless_document_id",
             )
             if paperless_document_id:
-                paperless_server, _ = get_paperless_settings()
+                paperless_server, _token = get_paperless_settings()
                 file_url = (
                     f"{paperless_server}/api/documents/{paperless_document_id}/preview/"
                 )
